@@ -1,4 +1,6 @@
+import Mathlib.Analysis.MellinTransform
 import Mathlib.Analysis.SpecialFunctions.Gaussian.GaussianIntegral
+import Mathlib.MeasureTheory.Integral.Prod
 import Mathlib.MeasureTheory.Integral.Gamma
 import Mathlib.MeasureTheory.Constructions.Polish.Basic
 import Mathlib.MeasureTheory.Measure.Decomposition.RadonNikodym
@@ -317,6 +319,151 @@ theorem gammaDensity_mellin {d : ℕ} (hd : 0 < d) {s : ℝ} (hs : -1 < s) :
         Measure.restrict_eq_self_of_ae_mem (s := Ioi (0 : ℝ)) (gammaKernel_ae_pos d)]
       exact gammaKernel_moment d hs
 
+private theorem measurable_cpow_real (s : ℂ) : Measurable (fun x : ℝ => (x : ℂ) ^ s) := by
+  simp only [Complex.cpow_def]
+  exact Measurable.ite ((measurableSet_singleton (0 : ℂ)).preimage Complex.measurable_ofReal)
+    measurable_const
+    (Complex.continuous_exp.measurable.comp
+      ((Complex.measurable_log.comp Complex.measurable_ofReal).mul_const s))
+
+private theorem halfGaussian_cpow_integral {s : ℂ} (hs : -1 < s.re) :
+    (∫ x, (x : ℂ) ^ s ∂halfGaussian) = Complex.Gamma ((s + 1) / 2) := by
+  have harg : 0 < ((s + 1) / 2).re := by
+    rw [show (2 : ℂ) = ((2 : ℝ) : ℂ) by norm_num, Complex.div_ofReal_re,
+      Complex.add_re, Complex.one_re]
+    linarith
+  have hsub := integral_comp_rpow_Ioi_of_pos
+    (g := fun y : ℝ => (Real.exp (-y) : ℂ) * (y : ℂ) ^ ((s + 1) / 2 - 1))
+    (p := 2) (by norm_num : (0 : ℝ) < 2)
+  rw [halfGaussian, integral_withDensity_eq_integral_toReal_smul
+    (by fun_prop) (Eventually.of_forall fun _ => ENNReal.ofReal_lt_top),
+    Complex.Gamma_eq_integral harg, Complex.GammaIntegral, ← hsub]
+  apply setIntegral_congr_fun measurableSet_Ioi
+  intro x hx
+  have hxpos : 0 < x := hx
+  have hxne : (x : ℂ) ≠ 0 := Complex.ofReal_ne_zero.mpr hxpos.ne'
+  have hpow :
+      ((x ^ (2 : ℝ) : ℝ) : ℂ) ^ ((s + 1) / 2 - 1) = (x : ℂ) ^ (s - 1) := by
+    rw [← Complex.cpow_mul_ofReal_nonneg hxpos.le]
+    congr 1
+    push_cast
+    ring
+  have hxpow : (x : ℂ) * (x : ℂ) ^ (s - 1) = (x : ℂ) ^ s := by
+    simpa only [Complex.cpow_one, show (1 : ℂ) + (s - 1) = s by ring] using
+      (Complex.cpow_add 1 (s - 1) hxne).symm
+  change (ENNReal.ofReal (2 * Real.exp (-x ^ 2))).toReal • (x : ℂ) ^ s =
+    (2 * x ^ ((2 : ℝ) - 1)) • ((Real.exp (-(x ^ (2 : ℝ))) : ℂ) *
+      ((x ^ (2 : ℝ) : ℝ) : ℂ) ^ ((s + 1) / 2 - 1))
+  rw [hpow, Real.rpow_two, show (2 : ℝ) - 1 = 1 by norm_num, Real.rpow_one,
+    ENNReal.toReal_ofReal (by positivity), Complex.real_smul, Complex.real_smul]
+  push_cast
+  rw [← hxpow]
+  ring
+
+private theorem integral_cpow_mulPushforward {μ ν : Measure ℝ} [SFinite μ] [SFinite ν]
+    (hμ : ∀ᵐ x ∂μ, 0 < x) (hν : ∀ᵐ x ∂ν, 0 < x) (s : ℂ) :
+    (∫ x, (x : ℂ) ^ s ∂mulPushforward μ ν) =
+      (∫ x, (x : ℂ) ^ s ∂μ) * ∫ x, (x : ℂ) ^ s ∂ν := by
+  rw [mulPushforward, integral_map (by fun_prop)
+    (measurable_cpow_real s).aestronglyMeasurable, ← integral_prod_mul]
+  apply integral_congr_ae
+  have hpos : ∀ᵐ p : ℝ × ℝ ∂μ.prod ν, 0 < p.1 ∧ 0 < p.2 := by
+    apply (Measure.ae_prod_iff_ae_ae
+      ((measurable_fst measurableSet_Ioi).inter (measurable_snd measurableSet_Ioi))).2
+    filter_upwards [hμ] with x hx
+    filter_upwards [hν] with y hy
+    exact ⟨hx, hy⟩
+  filter_upwards [hpos] with p hp
+  rw [Complex.ofReal_mul, Complex.mul_cpow_ofReal_nonneg hp.1.le hp.2.le]
+
+/-- The complex moment of the gamma measure is the full complex gamma factor. -/
+theorem gammaKernel_cpow_integral (d : ℕ) {s : ℂ} (hs : -1 < s.re) :
+    (∫ x, (x : ℂ) ^ s ∂(gammaKernel d : Measure ℝ)) =
+      Complex.Gamma ((s + 1) / 2) ^ d := by
+  induction d with
+  | zero =>
+    change (∫ x, (x : ℂ) ^ s ∂Measure.dirac (1 : ℝ)) = _
+    rw [integral_dirac]
+    simp
+  | succ d ih =>
+    change (∫ x, (x : ℂ) ^ s ∂mulPushforward (gammaKernel d : Measure ℝ) halfGaussian) = _
+    rw [integral_cpow_mulPushforward (gammaKernel_ae_pos d) halfGaussian_ae_pos,
+      ih, halfGaussian_cpow_integral hs, pow_succ]
+
+private theorem gammaKernel_integrable_cpow (d : ℕ) {s : ℂ} (hs : -1 < s.re) :
+    Integrable (fun x : ℝ => (x : ℂ) ^ s) (gammaKernel d : Measure ℝ) := by
+  refine ⟨(measurable_cpow_real s).aestronglyMeasurable, ?_⟩
+  rw [hasFiniteIntegral_iff_norm]
+  calc
+    _ = moment (gammaKernel d : Measure ℝ) s.re := by
+      apply lintegral_congr_ae
+      filter_upwards [gammaKernel_ae_pos d] with x hx
+      rw [Complex.norm_cpow_eq_rpow_re_of_pos hx]
+    _ < ∞ := (gammaKernel_moment d hs).trans_lt ENNReal.ofReal_lt_top
+
+private theorem rnDeriv_hasMellin {ν : Measure ℝ} [IsFiniteMeasure ν]
+    (hν : ν ≪ volume) (hpos : ∀ᵐ x ∂ν, 0 < x) {s : ℂ}
+    (hint : Integrable (fun x : ℝ => (x : ℂ) ^ s) ν) :
+    HasMellin (fun x : ℝ => (x : ℂ) * (((ν.rnDeriv volume) x).toReal : ℂ))
+      s (∫ x, (x : ℂ) ^ s ∂ν) := by
+  have hrestrict : ν.restrict (Ioi 0) = ν :=
+    Measure.restrict_eq_self_of_ae_mem (s := Ioi (0 : ℝ)) hpos
+  have hdensity : (volume.restrict (Ioi 0)).withDensity (ν.rnDeriv volume) = ν := by
+    rw [← restrict_withDensity measurableSet_Ioi, Measure.withDensity_rnDeriv_eq _ _ hν, hrestrict]
+  have hmeas := Measure.measurable_rnDeriv ν volume
+  have hfinite := ae_restrict_of_ae (s := Ioi (0 : ℝ)) (Measure.rnDeriv_lt_top ν volume)
+  have heq : (fun x : ℝ => (x : ℂ) ^ (s - 1) •
+        ((x : ℂ) * (((ν.rnDeriv volume) x).toReal : ℂ))) =ᵐ[volume.restrict (Ioi 0)]
+      fun x : ℝ => ((ν.rnDeriv volume) x).toReal • (x : ℂ) ^ s := by
+    filter_upwards [ae_restrict_mem (μ := volume) (measurableSet_Ioi (a := (0 : ℝ)))] with x hx
+    have hxpow : (x : ℂ) ^ (s - 1) * (x : ℂ) = (x : ℂ) ^ s := by
+      simpa only [Complex.cpow_one, sub_add_cancel] using
+        (Complex.cpow_add (s - 1) 1 (Complex.ofReal_ne_zero.mpr (ne_of_gt hx))).symm
+    rw [smul_eq_mul, Complex.real_smul, ← mul_assoc, hxpow, mul_comm]
+  refine ⟨?_, ?_⟩
+  · change Integrable _ (volume.restrict (Ioi (0 : ℝ)))
+    rw [integrable_congr heq, ← integrable_withDensity_iff_integrable_smul' hmeas hfinite, hdensity]
+    exact hint
+  · rw [mellin, integral_congr_ae heq, ← integral_withDensity_eq_integral_toReal_smul hmeas hfinite,
+      hdensity]
+
+/-- The Mellin transform of the normalized positive gamma density on `-1 < Re(s)`. -/
+theorem gammaDensity_hasMellin {d : ℕ} (hd : 0 < d) {s : ℂ} (hs : -1 < s.re) :
+    HasMellin (fun x : ℝ => (x : ℂ) * ((gammaDensity d x).toReal : ℂ))
+      s (Complex.Gamma ((s + 1) / 2) ^ d) := by
+  rw [← gammaKernel_cpow_integral d hs]
+  exact rnDeriv_hasMellin (gammaKernel_absContinuous hd) (gammaKernel_ae_pos d)
+    (gammaKernel_integrable_cpow d hs)
+
+/-- Scaling the gamma measure by a positive constant contributes its complex
+power to the Mellin transform of the normalized density. -/
+theorem scaledGammaDensity_hasMellin {d : ℕ} (hd : 0 < d) {c : ℝ} (hc : 0 < c)
+    {s : ℂ} (hs : -1 < s.re) :
+    HasMellin (fun x : ℝ => (x : ℂ) * ((scaledGammaDensity d c x).toReal : ℂ))
+      s ((c : ℂ) ^ s * Complex.Gamma ((s + 1) / 2) ^ d) := by
+  let μ := (gammaKernel d : Measure ℝ)
+  let ν := Measure.map (fun x : ℝ => c * x) μ
+  let _ : IsFiniteMeasure ν := μ.isFiniteMeasure_map _
+  have hmap : Measurable (fun x : ℝ => c * x) := by fun_prop
+  have hpos : ∀ᵐ x ∂ν, 0 < x := by
+    change ∀ᵐ x ∂Measure.map (fun x : ℝ => c * x) μ, 0 < x
+    rw [ae_map_iff hmap.aemeasurable measurableSet_Ioi]
+    exact (gammaKernel_ae_pos d).mono fun x hx => mul_pos hc hx
+  have heq : (fun x : ℝ => (↑(c * x) : ℂ) ^ s) =ᵐ[μ]
+      fun x : ℝ => (c : ℂ) ^ s * (x : ℂ) ^ s := by
+    filter_upwards [gammaKernel_ae_pos d] with x hx
+    rw [Complex.ofReal_mul, Complex.mul_cpow_ofReal_nonneg hc.le hx.le]
+  have hint : Integrable (fun x : ℝ => (x : ℂ) ^ s) ν := by
+    change Integrable (fun x : ℝ => (x : ℂ) ^ s) (Measure.map (fun x : ℝ => c * x) μ)
+    rw [integrable_map_measure (measurable_cpow_real s).aestronglyMeasurable hmap.aemeasurable]
+    exact ((gammaKernel_integrable_cpow d hs).const_mul ((c : ℂ) ^ s)).congr heq.symm
+  have hvalue : (∫ x, (x : ℂ) ^ s ∂ν) = (c : ℂ) ^ s * Complex.Gamma ((s + 1) / 2) ^ d := by
+    change (∫ x, (x : ℂ) ^ s ∂Measure.map (fun x : ℝ => c * x) μ) = _
+    rw [integral_map hmap.aemeasurable (measurable_cpow_real s).aestronglyMeasurable,
+      integral_congr_ae heq, integral_const_mul, gammaKernel_cpow_integral d hs]
+  rw [← hvalue]
+  exact rnDeriv_hasMellin (scale_absContinuous (gammaKernel_absContinuous hd) hc.ne') hpos hint
+
 end SawinMellinAux
 
 #print axioms SawinMellinAux.gammaKernel_ae_pos
@@ -329,3 +476,7 @@ end SawinMellinAux
 #print axioms SawinMellinAux.dirichletMajorantDensity_ae_lt_top
 #print axioms SawinMellinAux.ae_norm_tsum_scaledGammaDensity_le
 #print axioms SawinMellinAux.gammaDensity_mellin
+
+#print axioms SawinMellinAux.gammaKernel_cpow_integral
+#print axioms SawinMellinAux.gammaDensity_hasMellin
+#print axioms SawinMellinAux.scaledGammaDensity_hasMellin
